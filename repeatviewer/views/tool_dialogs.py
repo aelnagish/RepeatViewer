@@ -10350,6 +10350,10 @@ class TeAnnotationDialog(QDialog):
         )
         auto_box_layout.addWidget(self._tsd_settings_panel)
         auto_box_layout.addWidget(self._auto_settings_panel.pbs_section_widget())
+        # Shared label column wide enough for the longest label (no clipping).
+        from repeatviewer.widgets.sequence_map_viewer import _fit_settings_label_column
+
+        _fit_settings_label_column(auto_box)
 
         sim_box = QGroupBox("Similarity annotation settings", self)
         sim_box_layout = QVBoxLayout(sim_box)
@@ -10949,6 +10953,12 @@ class TeAnnotationDialog(QDialog):
         self._auto_settings_panel = new_auto
         self._tsd_settings_panel.deleteLater()
         self._tsd_settings_panel = new_tsd
+        if parent_auto is not None:
+            from repeatviewer.widgets.sequence_map_viewer import (
+                _fit_settings_label_column,
+            )
+
+            _fit_settings_label_column(parent_auto)
         if parent_sim is not None:
             layout = parent_sim.layout()
             if layout is not None:

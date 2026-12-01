@@ -488,6 +488,12 @@ def blast(
 
     # Check if the blast hit number is 0
     if os.path.isfile(blast_out_file) and os.path.getsize(blast_out_file) == 0:
+        # Zero hits: the empty raw ``*_no_header.b`` is scratch, never a result.
+        # Leaving it behind showed up as a stray ``.b`` file next to the query.
+        try:
+            os.remove(blast_out_file)
+        except OSError:
+            pass
         return ('blast_n_zero' if program == 'blastn' else 'blastp_zero_hits'), False
 
     if not os.path.isfile(blast_out_file):

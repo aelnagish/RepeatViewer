@@ -386,6 +386,12 @@ def cleanup_flexidot_intermediates(output_dir: Path, keep_paths: Iterable[Path])
             pass
 
 
+BLAST_TABLE_HEADER = (
+    "qseqid", "sseqid", "pident", "length", "mismatch", "gapopen",
+    "qstart", "qend", "sstart", "send", "sstrand", "evalue", "bitscore",
+)
+
+
 def cleanup_blast_scratch_files(
     output_dir: Path,
     seq_path: Path,
@@ -755,6 +761,21 @@ def run_on_sequence(
         # gui_functions.blast returns a marker string instead of a path when
         # nothing was written. Zero hits is a valid result, not a failure.
         if blast_bed in {"blast_n_zero", "blastp_zero_hits"}:
+            cleanup_blast_scratch_files(out_dir, seq_path, genome_label=genome_label)
+            # Honor "Export BLAST hits table" even with zero hits: write a
+            # header-only table so the run still leaves its .txt output.
+            if p_write_text if is_protein else blast_opts.write_text:
+                from repeatviewer.backends.blast_output_names import (
+                    local_blast_table_basename,
+                )
+
+                empty_txt = out_dir / local_blast_table_basename(
+                    seq_path.name,
+                    program,
+                    label_suffix=f"_{genome_label}" if genome_label else "",
+                )
+                empty_txt.write_text("\t".join(BLAST_TABLE_HEADER) + "\n")
+                created.append(str(empty_txt.resolve()))
             if warnings_out is not None:
                 db_label = f" ({genome_label})" if genome_label else ""
                 warnings_out.append(
