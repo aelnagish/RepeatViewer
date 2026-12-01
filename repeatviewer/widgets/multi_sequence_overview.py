@@ -6150,6 +6150,9 @@ class MultiSequenceOverviewPanel(QWidget):
         self._boundary_result = None
         self._auto_run_after_boundary = False
         self._auto_run_start_pending = False
+        # True only for the run resumed right after an automatic Boundary
+        # prediction, so a prediction that found no edges is not repeated.
+        self._auto_run_boundary_tried = False
         self._wire_overview_annotation_rail()
         self._bars.set_show_annotation_track(
             bool(self._rail.show_annotation_track.isChecked())
@@ -7503,7 +7506,7 @@ class MultiSequenceOverviewPanel(QWidget):
             return
         self._auto_ann_settings = dialog.settings()
         save_auto_annotation_settings(self._auto_ann_settings)
-        if dialog._tsd_panel.isVisible():
+        if dialog.has_tsd_settings():
             save_tsd_search_options(dialog.tsd_options())
         self.statusMessage.emit("Auto annotation settings saved.")
 
@@ -7693,6 +7696,18 @@ class MultiSequenceOverviewPanel(QWidget):
                     f"TSD Auto detect: using {source} "
                     f"{updated.left_boundary:,}–{updated.right_boundary:,}"
                 )
+                # Show the edges TSD is using on the MSA even if that
+                # Boundary prediction row was unticked.
+                key = {
+                    "LTR": "ltr",
+                    "TIR": "tir",
+                    "Genome Cov": "coverage",
+                    "MSA identity": "msa_identity",
+                }.get(source)
+                row = self._rail.boundary_row_widgets.get(key) if key else None
+                if row is not None and row[0].isEnabled() and not row[0].isChecked():
+                    row[0].setChecked(True)
+                    self._sync_boundary_guides()
         return updated
 
     def _ensure_boundary_prediction_loaded_for_tsd(self) -> bool:
@@ -7741,6 +7756,8 @@ class MultiSequenceOverviewPanel(QWidget):
         return True
 
     def _on_auto_run_clicked(self) -> None:
+        boundary_tried = self._auto_run_boundary_tried
+        self._auto_run_boundary_tried = False
         if self._annotation_running():
             if self._ann_job_kind == "auto":
                 self._stop_annotation_job()
@@ -7762,22 +7779,13 @@ class MultiSequenceOverviewPanel(QWidget):
             )
             return
         tsd_opts = None
-        tsd_edges_from_run = False
         if (
             AutoAnnotationMode.TSD in modes
-            and (AutoAnnotationMode.LTR in modes or AutoAnnotationMode.TIR in modes)
+            and not boundary_tried
             and self._tsd_needs_boundary_prediction()
         ):
-            # LTR/TIR run in this job: TSD takes its edges from their arrows
-            # afterwards, so Boundary prediction does not have to run first.
-            from dataclasses import replace
-
-            from repeatviewer.job_options import load_tsd_search_options
-
-            tsd_opts = replace(load_tsd_search_options(), left_boundary=0, right_boundary=0)
-            tsd_edges_from_run = True
-        elif AutoAnnotationMode.TSD in modes and self._tsd_needs_boundary_prediction():
-            # No Boundary prediction yet: run it, then resume with LTR→Cov→identity.
+            # No boundary identified yet: run Boundary prediction first (also
+            # when LTR/TIR are ticked), then resume with LTR→Cov→identity.
             self._auto_run_after_boundary = True
             self.statusMessage.emit(
                 "TSD Auto detect: no Boundary prediction yet — running it first…"
@@ -7786,7 +7794,7 @@ class MultiSequenceOverviewPanel(QWidget):
             if not self._boundary_running():
                 self._auto_run_after_boundary = False
             return
-        if AutoAnnotationMode.TSD in modes and not tsd_edges_from_run:
+        if AutoAnnotationMode.TSD in modes:
             tsd_opts = self._prompt_tsd_boundaries_for_run()
             if tsd_opts is None:
                 return
@@ -7797,7 +7805,6 @@ class MultiSequenceOverviewPanel(QWidget):
             total_steps=max(1, len(target_ids)),
             record_ids=target_ids,
             tsd_search_options=tsd_opts,
-            tsd_edges_from_run=tsd_edges_from_run,
         )
 
     def _on_similarity_run_clicked(self) -> None:
@@ -9876,6 +9883,7 @@ class MultiSequenceOverviewPanel(QWidget):
         self._end_window_job_progress()
         if self._auto_run_start_pending:
             self._auto_run_start_pending = False
+            self._auto_run_boundary_tried = True
             QTimer.singleShot(0, self._on_auto_run_clicked)
 
     def _slider_ppb_bounds(self) -> tuple[float, float]:

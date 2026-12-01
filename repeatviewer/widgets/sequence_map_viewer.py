@@ -94,6 +94,30 @@ _SETTINGS_FIELD_WIDTH = 260
 _SETTINGS_LABEL_WIDTH = 210
 # Label + field + ``?`` help + margins (long Tandem/LTR labels need room).
 _SETTINGS_DIALOG_MIN_WIDTH = 620
+_SETTINGS_LABEL_PROPERTY = "settingsFormLabel"
+
+
+def _fit_settings_label_column(root: QWidget) -> int:
+    """Widen the shared label column so the longest label shows in full.
+
+    The column has a fixed width so every section lines up; a label longer
+    than that (font and platform dependent) was clipped on the left. Returns
+    how many pixels the column grew beyond ``_SETTINGS_LABEL_WIDTH``.
+    """
+    labels = [
+        lab
+        for lab in root.findChildren(QLabel)
+        if lab.property(_SETTINGS_LABEL_PROPERTY)
+    ]
+    if not labels:
+        return 0
+    needed = max(
+        lab.fontMetrics().horizontalAdvance(lab.text()) + 6 for lab in labels
+    )
+    width = max(_SETTINGS_LABEL_WIDTH, int(needed))
+    for lab in labels:
+        lab.setFixedWidth(width)
+    return width - _SETTINGS_LABEL_WIDTH
 
 # Shift+scroll / trackpad pinch zoom (same factor as MSA / multi-sequence).
 _MAP_ZOOM_STEP = 1.08
@@ -7238,6 +7262,7 @@ class AutoAnnotationSettingsPanel(QWidget):
     def _form_label(self, text: str) -> QLabel:
         """Fixed-width label so every section shares the same field-column edge."""
         lab = QLabel(text, self)
+        lab.setProperty(_SETTINGS_LABEL_PROPERTY, True)
         lab.setFixedWidth(_SETTINGS_LABEL_WIDTH)
         lab.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -7845,6 +7870,7 @@ class TsdSearchSettingsPanel(QWidget):
 
         def _label(text: str) -> QLabel:
             lab = QLabel(text, self)
+            lab.setProperty(_SETTINGS_LABEL_PROPERTY, True)
             lab.setFixedWidth(_SETTINGS_LABEL_WIDTH)
             lab.setAlignment(
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -7968,8 +7994,10 @@ class TsdSearchSettingsPanel(QWidget):
         prev = load_tsd_search_options()
         source = self._boundary_source.currentData()
         if not self._allow_user_boundary:
-            source = TSD_BOUNDARY_REPEATVIEWER
-        elif source not in TSD_BOUNDARY_SOURCES:
+            # This panel cannot show "User define"; keep the saved choice so
+            # saving here does not flip the MSA dialog back to Auto detect.
+            source = prev.boundary_source
+        if source not in TSD_BOUNDARY_SOURCES:
             source = TSD_BOUNDARY_REPEATVIEWER
         return TsdSearchOptions(
             left_boundary=prev.left_boundary,
@@ -8002,7 +8030,8 @@ class AutoAnnotationSettingsDialog(QDialog):
         self.setMinimumWidth(_SETTINGS_DIALOG_MIN_WIDTH)
         self._panel = AutoAnnotationSettingsPanel(settings, self)
         self._tsd_panel = TsdSearchSettingsPanel(self)
-        self._tsd_panel.setVisible(bool(show_tsd))
+        self._show_tsd = bool(show_tsd)
+        self._tsd_panel.setVisible(self._show_tsd)
         body = QWidget(self)
         body_layout = QVBoxLayout(body)
         body_layout.setContentsMargins(0, 0, 0, 0)
@@ -8013,6 +8042,10 @@ class AutoAnnotationSettingsDialog(QDialog):
         others = self._panel.others_section_widget()
         if others is not None:
             body_layout.addWidget(others)
+        # One label column across LTR/TIR/Tandem/ORF/TSD/PBS, wide enough
+        # for the longest label; grow the dialog by the same amount.
+        grew = _fit_settings_label_column(body)
+        self.setMinimumWidth(_SETTINGS_DIALOG_MIN_WIDTH + grew)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -8040,6 +8073,15 @@ class AutoAnnotationSettingsDialog(QDialog):
 
     def tsd_options(self) -> TsdSearchOptions:
         return self._tsd_panel.options()
+
+    def has_tsd_settings(self) -> bool:
+        """True when the TSD block is part of this dialog.
+
+        Do not test ``_tsd_panel.isVisible()`` after ``exec()``: the closed
+        dialog is hidden, so its children always report not visible and the
+        TSD settings (e.g. Boundary definition) were silently never saved.
+        """
+        return self._show_tsd
 
 
 class SimilarityAnnotationSettingsPanel(QWidget):
@@ -11430,7 +11472,7 @@ class SequenceMapPanel(QWidget):
             return
         self._auto_ann_settings = dialog.settings()
         save_auto_annotation_settings(self._auto_ann_settings)
-        if dialog._tsd_panel.isVisible():
+        if dialog.has_tsd_settings():
             save_tsd_search_options(dialog.tsd_options())
         self._broadcast_shared_annotation_settings_changed()
         self.statusMessage.emit("Auto annotation settings saved.")

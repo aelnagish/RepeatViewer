@@ -8388,6 +8388,18 @@ class MainWindow(
             return None
         return path if path.is_file() else None
 
+    def _with_reference_genome_default(self, opts, **cleared):
+        """Return *opts* with its genome/database choice reset to the reference genome.
+
+        Tools that search a genome (BLASTn, MSA Extend, TE-Aid, genome density
+        plot) always open on the reference genome set in Manage Database. A
+        different database picked in the dialog is used for that run only.
+        Without a reference genome the saved choice is kept as before.
+        """
+        if self._genome_path_resolved() is None:
+            return opts
+        return replace(opts, **cleared)
+
     def _pan_genome_names(self) -> list[str]:
         if self._project.is_pan_genome_mode:
             return [entry.name for entry in self._project.pan_genomes]
@@ -12110,6 +12122,9 @@ class MainWindow(
         program = getattr(
             self._blast_options, "right_click_program", BLAST_PROGRAM_BLASTN
         )
+        self._blast_options = self._with_reference_genome_default(
+            self._blast_options, blast_database_name=None
+        )
         self._run_blast_program(program)
 
     def _open_blast_dialog(self) -> None:
@@ -12131,7 +12146,11 @@ class MainWindow(
         self._dismiss_open_tool_dialogs()
         reload_blast_databases_into_project(self._project)
         dialog = BlastParamsDialog(
-            project=self._project, initial=self._blast_options, parent=self
+            project=self._project,
+            initial=self._with_reference_genome_default(
+                self._blast_options, blast_database_name=None
+            ),
+            parent=self,
         )
         self._configure_app_floating_dialog(dialog)
         self._blast_params_dialog = dialog
@@ -13293,7 +13312,9 @@ class MainWindow(
             )
 
         dialog = TeDensityPlotDialog(
-            initial=self._te_genome_map_options,
+            initial=self._with_reference_genome_default(
+                self._te_genome_map_options, genome_path=""
+            ),
             chromosome_names=chrom_names,
             chromosome_sizes=chrom_sizes,
             input_file=masking_input,
@@ -14022,7 +14043,9 @@ class MainWindow(
     def _open_extend_dialog(self) -> None:
         """Click MSA Extend: parameters dialog. Run runs; Save (Options tab) stores only."""
         dialog = ExtendParamsDialog(
-            initial=self._extend_options,
+            initial=self._with_reference_genome_default(
+                self._extend_options, genome_path=None
+            ),
             pan_genome_names=self._pan_genome_names(),
             project=self._project,
             project_genome=self._genome_path_resolved(),
@@ -14045,9 +14068,16 @@ class MainWindow(
 
     def _quick_extend_right_click(self) -> None:
         """Right-click MSA Extend: run with saved settings."""
+        self._extend_options = self._with_reference_genome_default(
+            self._extend_options, genome_path=None
+        )
         self._run_extend()
 
     def _run_tsd_search(self) -> None:
+        # Re-read: the MSA Feature detection settings also save TSD options,
+        # and the copy cached at startup would overwrite them (e.g. flip
+        # Boundary definition back to Auto detect).
+        self._tsd_search_options = load_tsd_search_options()
         opts = self._prompt_tsd_boundaries_before_run(self._tsd_search_options)
         if opts is None:
             return
@@ -14200,7 +14230,9 @@ class MainWindow(
                 self._run_teaid()
 
         dialog = TeaAidParamsDialog(
-            initial=self._teaid_options,
+            initial=self._with_reference_genome_default(
+                self._teaid_options, genome_path=None
+            ),
             project=self._project,
             project_genome=self._genome_path_resolved(),
             genome_history=load_genome_history(),
@@ -14210,6 +14242,9 @@ class MainWindow(
 
     def _quick_teaid_right_click(self) -> None:
         """Right-click TE-Aid: run with saved settings."""
+        self._teaid_options = self._with_reference_genome_default(
+            self._teaid_options, genome_path=None
+        )
         self._run_teaid()
 
     def _quick_hmmer_right_click(self) -> None:
@@ -14218,6 +14253,8 @@ class MainWindow(
 
     def _modify_tsd_search_parameters(self) -> None:
         """Menu / change parameters: Cancel / Save / Run."""
+        # Re-read so settings saved from the MSA dialog are not shown stale.
+        self._tsd_search_options = load_tsd_search_options()
         dialog = TsdSearchParamsDialog(
             initial=self._tsd_search_options,
             parent=self,
@@ -14311,7 +14348,9 @@ class MainWindow(
             )
             return
         dialog = ExtendParamsDialog(
-            initial=self._extend_options,
+            initial=self._with_reference_genome_default(
+                self._extend_options, genome_path=None
+            ),
             pan_genome_names=self._pan_genome_names(),
             project=self._project,
             project_genome=self._genome_path_resolved(),
@@ -18212,6 +18251,11 @@ class MainWindow(
         created_paths: list[Path] = []
         for raw in result.get("created_outputs", []):
             path = Path(str(raw)).expanduser()
+            if path.name.endswith(".lnk.fa"):
+                # Genome reference link for Flexidot: resolving it would turn it
+                # into the genome FASTA, which then got selected/opened after
+                # BLAST instead of the hit FASTA. It is never a preview target.
+                continue
             if path.is_file():
                 created_paths.append(path.resolve())
             elif path.is_dir():
@@ -18511,6 +18555,14 @@ class MainWindow(
         """Prefer HTML/PDF/images for preview after TE-Aid / Flexidot / genome map."""
         if not created_paths:
             return None
+        # ``*.lnk.fa`` is a symlink to the BLAST database genome written beside
+        # the hits for Flexidot. Resolving it gives the genome FASTA itself, so
+        # it must never win over the real BLAST hit FASTA.
+        non_link = [
+            p for p in created_paths if not Path(str(p)).name.endswith(".lnk.fa")
+        ]
+        if non_link:
+            created_paths = non_link
 
         def _as_path(raw: Path) -> Path:
             try:
