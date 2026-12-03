@@ -10919,8 +10919,10 @@ class MultiSequenceOverviewPanel(QWidget):
         if cache is None:
             from Bio import SeqIO
 
+            from repeatviewer.backends.large_fasta import open_fasta_text
+
             cache = {}
-            for rec in SeqIO.parse(str(self._path), "fasta"):
+            for rec in SeqIO.parse(open_fasta_text(self._path), "fasta"):
                 cache[str(rec.id)] = str(rec.seq)
             self._fasta_seq_cache = cache
         if wanted in cache:
@@ -11060,7 +11062,9 @@ class MultiSequenceOverviewPanel(QWidget):
 
                     by_id = _load_json(entry.fasta_path, [entry.sequence_id])
                     feats = list(by_id.get(entry.sequence_id) or [])
-                    for rec in SeqIO.parse(str(entry.fasta_path), "fasta"):
+                    from repeatviewer.backends.large_fasta import open_fasta_text
+
+                    for rec in SeqIO.parse(open_fasta_text(entry.fasta_path), "fasta"):
                         if str(rec.id) == entry.sequence_id:
                             seq = str(rec.seq)
                             break
